@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>クイズチェス 試作版</title>
+<meta name="claude:search" content="チェスとクイズを組み合わせた2人対戦ゲーム。駒を取ろうとすると早押しクイズになり、勝った側の駒が残る。1台の端末で交互に遊ぶ。">
+<style>
+:root{color-scheme:light;--bg:#eef1f4;--fg:#17212e;--panel:#fff;--lt:#e4d9c3;--dk:#5f7d8c;--hi:#f2b705;--line:#c5cdd6;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#141b24;--fg:#e8edf2;--panel:#202a36;--line:#3b4857}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#141b24;--fg:#e8edf2;--panel:#202a36;--line:#3b4857}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;line-height:1.6}
+main{max-width:30rem;margin:auto;padding:12px}
+h1{font-size:1.3rem;margin:0 0 4px}
+#board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;margin:8px 0}
+#board button{border:0;border-radius:0;padding:0;font-size:min(9vw,2.7rem);line-height:1;background:var(--lt);color:#111;min-width:0;min-height:0;overflow:hidden}
+#board button.d{background:var(--dk)}
+#board button.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000}
+#board button.sel{background:var(--hi)}
+#board button.mv{box-shadow:inset 0 0 0 4px var(--hi)}
+button,select{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg)}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.row>*{flex:1}
+dialog{width:min(92vw,28rem);border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--fg)}
+#q{min-height:4.8em;font-size:1.1rem}
+#opts button{flex-basis:45%}
+</style></head><body><main>
+<h1>クイズチェス</h1>
+<div id="status"></div>
+<div id="board"></div>
+<div id="info">駒を選ぶと、移動先とジャンルが表示されます。</div>
+<div class="row"><button id="new">新しい対局</button></div>
+</main>
+<dialog id="end">
+<h1 id="result" style="text-align:center"></h1>
+<div class="row"><button id="again">次の対局へ</button></div>
+</dialog>
+<dialog id="setup">
+<p>問題の難易度 <select id="level"><option value="normal">ふつう</option><option value="hard">むずかしい</option></select></p>
+<p>対戦相手 <select id="npc"><option value="0">2人で対戦</option><option value="1">NPC（弱い）</option><option value="2">NPC（普通）</option><option value="3">NPC（強い）</option></select></p>
+<p>キングの得意ジャンルを選んでください（NPCのキングはランダム）。</p>
+<div class="row"><label>白 <select id="kw"></select></label><label>黒 <select id="kb"></select></label></div>
+<p id="warn" aria-live="polite"></p>
+<div class="row"><button id="start">対局を始める</button></div>
+</dialog>
+<dialog id="quiz">
+<div id="head"></div><p id="q"></p>
+<div id="msg" aria-live="polite"></div>
+<div class="row" id="opts"></div>
+<div class="row"><button id="b0">白が回答（A）</button><button id="b1">黒が回答（L）</button></div>
+<div class="row"><button id="g0">諦める</button></div>
+<div class="row" id="choose" hidden><button id="same">同じ問題でもう一度</button><button id="other">別の問題にする</button><button id="pass">取らずに次の番へ</button></div>
+<div class="row"><button id="close" hidden>盤面に戻る</button></div>
+</dialog>
+<script>
+// 問題の追加：ジャンルごとに「問題|正解|誤答|誤答|誤答」を足すだけ
+const DB={
+地理:["日本で一番面積が大きい湖は？|琵琶湖|霞ヶ浦|サロマ湖|猪苗代湖","オーストラリアの首都は？|キャンベラ|シドニー|メルボルン|パース","ナイル川が流れ込む海は？|地中海|紅海|黒海|アラビア海"],
+動物:["哺乳類で、卵を産むのは次のうちどれ？|カモノハシ|コウモリ|イルカ|コアラ","陸上の動物で最も背が高いのは？|キリン|ゾウ|ダチョウ|ラクダ","タコの心臓はいくつ？|3つ|1つ|2つ|8つ"],
+宇宙:["太陽系で一番大きい惑星は？|木星|土星|海王星|地球","地球の衛星の名前は？|月|タイタン|フォボス|エウロパ","「赤い惑星」と呼ばれるのは？|火星|金星|水星|天王星"],
+食べ物:["豆腐の主な原料は？|大豆|小豆|米|小麦","パエリアが生まれた国は？|スペイン|イタリア|メキシコ|ポルトガル","味噌や醤油の発酵に使われるカビは？|こうじカビ|青カビ|黒カビ|赤カビ"],
+歴史:["1603年に江戸幕府を開いた人物は？|徳川家康|豊臣秀吉|織田信長|徳川家光","ピラミッドで有名な古代文明は？|エジプト文明|インダス文明|黄河文明|マヤ文明","1969年に人類が初めて降り立った天体は？|月|火星|金星|水星"],
+スポーツ:["サッカーで1チームが同時に出場できる人数は？|11人|9人|10人|12人","テニスで0点を何と呼ぶ？|ラブ|ゼロ|ニル|デュース","マラソンの距離は？|42.195km|40km|45.195km|21.0975km"],
+ことば:["「猫に小判」と似た意味のことわざは？|豚に真珠|鬼に金棒|棚からぼた餅|急がば回れ","「十二支」の最初の動物は？|ねずみ|うし|とら|いのしし","英語で「図書館」は？|library|museum|station|hospital"],
+科学:["水の化学式は？|H2O|CO2|O2|NaCl","植物が光合成で主に放出する気体は？|酸素|窒素|水素|二酸化炭素","元素記号「Fe」が表すのは？|鉄|金|銅|銀"]};
+Object.assign(DB,{
+植物:["日本の国花として親しまれる花は？|桜|ひまわり|チューリップ|ばら","どんぐりがなる木は？|ナラ|スギ|イチョウ|ヤシ"],
+鳥:["世界最大の鳥は？|ダチョウ|ワシ|ペンギン|ハクチョウ","人の言葉をまねるのが得意な鳥は？|オウム|スズメ|ハト|ツル"],
+海の生き物:["世界最大の動物は？|シロナガスクジラ|ジンベエザメ|シャチ|ダイオウイカ","ヒトデの仲間はどれ？|ウニ|クラゲ|エビ|タコ"],
+昆虫:["昆虫の脚は何本？|6本|4本|8本|10本","さなぎを経て成虫になるのは？|チョウ|バッタ|カマキリ|トンボ"],
+人体:["血液を全身に送り出す臓器は？|心臓|肺|肝臓|胃","大人の歯は親知らずを含めて何本？|32本|24本|28本|36本"],
+算数:["三角形の内角の和は？|180度|90度|270度|360度","一番小さい素数は？|2|0|1|3"],
+漢字:["「海豚」の読みは？|イルカ|アザラシ|クジラ|フグ","「向日葵」の読みは？|ひまわり|あさがお|あじさい|たんぽぽ"],
+英語:["英語で「水曜日」は？|Wednesday|Tuesday|Thursday|Monday","「apple」の意味は？|りんご|ぶどう|もも|なし"],
+音楽:["一般的なピアノの鍵盤の数は？|88|66|76|100","ギターの弦は一般的に何本？|6本|4本|5本|8本"],
+美術:["「モナ・リザ」を描いたのは？|レオナルド・ダ・ヴィンチ|ピカソ|ゴッホ|モネ","絵の具の三原色に含まれないのは？|緑|赤紫|黄|青緑"],
+文学:["「吾輩は猫である」の作者は？|夏目漱石|太宰治|芥川龍之介|川端康成","「走れメロス」の作者は？|太宰治|森鴎外|宮沢賢治|夏目漱石"],
+神話:["ギリシャ神話の最高神は？|ゼウス|アポロン|ポセイドン|ハデス","日本神話の太陽の神は？|アマテラス|スサノオ|ツクヨミ|イザナギ"],
+乗り物:["日本で最初の新幹線が開業した年は？|1964年|1958年|1970年|1985年","船の速さに使う単位は？|ノット|マッハ|ヘルツ|バイト"],
+建物:["エッフェル塔がある都市は？|パリ|ロンドン|ローマ|ベルリン","姫路城がある都道府県は？|兵庫県|大阪府|京都府|岡山県"],
+国旗:["白地に赤い丸の国旗の国は？|日本|カナダ|スイス|韓国","国旗にカエデの葉がある国は？|カナダ|ブラジル|インド|トルコ"],
+飲み物:["緑茶と紅茶の違いを主に生むのは？|発酵の度合い|水の硬さ|茶器の形|産地の標高","ワインの主な原料は？|ぶどう|りんご|米|麦"],
+お菓子:["あんこによく使われる豆は？|小豆|大豆|そら豆|えんどう豆","チョコレートの主な原料は？|カカオ豆|コーヒー豆|バニラ|アーモンド"],
+天気:["雷で先に届くのは？|光|音|同時|雨の量で変わる","気圧の単位は？|ヘクトパスカル|デシベル|ルクス|ワット"],
+行事:["節分にまくものは？|豆|米|塩|花","七夕は何月何日？|7月7日|3月3日|5月5日|9月9日"],
+遊び:["将棋で最初に持つ歩は1人何枚？|9枚|8枚|10枚|12枚","サイコロの向かい合う目の和は？|7|6|8|9"],
+パソコン:["「CPU」の役割は？|計算と制御|長期の保存|画面の表示|音の入力","コピーのショートカットは Ctrl と何？|C|V|X|Z"],
+お金:["日本の一万円札の肖像（2024年発行）は？|渋沢栄一|福沢諭吉|津田梅子|北里柴三郎","アメリカの通貨は？|ドル|ユーロ|ポンド|元"],
+色:["青と黄の絵の具を混ぜると？|緑|紫|橙|茶","虹の一番外側の色は？|赤|紫|青|緑"],
+単位:["1キロメートルは何メートル？|1000|100|10|10000","電力の単位は？|ワット|ボルト|アンペア|オーム"]});
+const HARD={
+地理:["世界で一番深い湖は？|バイカル湖|カスピ海|タンガニーカ湖|スペリオル湖","カナダの首都は？|オタワ|トロント|バンクーバー|モントリオール"],
+動物:["コアラが主に食べる葉は？|ユーカリ|ササ|クワ|マツ","ラクダのこぶの主な中身は？|脂肪|水|筋肉|骨"],
+宇宙:["太陽系で一番小さい惑星は？|水星|火星|金星|海王星","光が太陽から地球に届く時間は約何分？|8分|1分|30分|60分"],
+食べ物:["「フォアグラ」に使う部位は？|肝臓|胃|心臓|舌","こんにゃくの原料は何という植物の仲間？|イモ|マメ|海藻|キノコ"],
+歴史:["鎌倉幕府を開いた人物は？|源頼朝|足利尊氏|平清盛|北条時宗","フランス革命が始まった年は？|1789年|1689年|1848年|1914年"],
+スポーツ:["バスケットボールで1チームがコートに立つ人数は？|5人|6人|7人|9人","ゴルフで基準より1打少ない成績は？|バーディー|ボギー|イーグル|パー"],
+ことば:["「役不足」の本来の意味は？|役目が軽すぎる|力が足りない|人が足りない|役が多すぎる","「情けは人の為ならず」の本来の意味は？|親切は自分に返る|親切は相手を駄目にする|他人に構うな|情けは無駄になる"],
+科学:["空気中で一番多い気体は？|窒素|酸素|二酸化炭素|アルゴン","ダイヤモンドを作る元素は？|炭素|ケイ素|鉄|カルシウム"],
+植物:["イチョウの実のような種子は？|ぎんなん|くるみ|どんぐり|まつぼっくり","レンコンは植物のどの部分？|地下茎|根|実|葉"],
+鳥:["飛べない鳥はどれ？|キーウィ|ツバメ|カモメ|フクロウ","他の鳥の巣に卵を産むことで知られる鳥は？|カッコウ|カラス|ハト|スズメ"],
+海の生き物:["イルカは何の仲間？|哺乳類|魚類|両生類|爬虫類","タツノオトシゴで子を腹の袋で育てるのは？|オス|メス|両方|どちらもしない"],
+昆虫:["クモの脚は何本？|8本|6本|10本|12本","セミで鳴くのは主にどちら？|オス|メス|両方|幼虫"],
+人体:["体の中で一番大きい臓器とされるのは？|皮膚|肝臓|脳|肺","インスリンを出す臓器は？|すい臓|じん臓|ひ臓|胆のう"],
+算数:["1から10までの整数の和は？|55|45|50|60","正六角形の1つの内角は？|120度|108度|135度|144度"],
+漢字:["「土筆」の読みは？|つくし|わらび|ぜんまい|よもぎ","「流石」の読みは？|さすが|ながれいし|りゅうせき|いさり"],
+英語:["英語で「2月」は？|February|January|April|August","「library」の意味は？|図書館|実験室|本屋|郵便局"],
+音楽:["「運命」の通称で知られる交響曲の作曲者は？|ベートーヴェン|モーツァルト|バッハ|ショパン","「だんだん強く」を表す音楽用語は？|クレッシェンド|デクレッシェンド|スタッカート|フェルマータ"],
+美術:["「ひまわり」の連作で有名な画家は？|ゴッホ|モネ|ルノワール|セザンヌ","「富嶽三十六景」の作者は？|葛飾北斎|歌川広重|喜多川歌麿|東洲斎写楽"],
+文学:["「雪国」の作者は？|川端康成|三島由紀夫|谷崎潤一郎|志賀直哉","「源氏物語」の作者は？|紫式部|清少納言|和泉式部|小野小町"],
+神話:["ギリシャ神話の知恵と戦いの女神は？|アテナ|アフロディテ|ヘラ|アルテミス","北欧神話でハンマーを持つ神は？|トール|オーディン|ロキ|フレイ"],
+乗り物:["人類初の動力飛行に成功したのは？|ライト兄弟|リンドバーグ|エジソン|ベル","ヘリコプターが空中で止まる飛び方は？|ホバリング|グライディング|タキシング|ローリング"],
+建物:["タージ・マハルがある国は？|インド|トルコ|イラン|エジプト","現存する世界最古の木造建築群がある寺は？|法隆寺|東大寺|清水寺|金閣寺"],
+国旗:["国旗が正方形の国は？|スイス|スウェーデン|ギリシャ|タイ","国旗が長方形でも正方形でもない国は？|ネパール|ブータン|モンゴル|ペルー"],
+飲み物:["テキーラの原料の植物は？|リュウゼツラン|サトウキビ|トウモロコシ|ジャガイモ","日本酒の主な原料は？|米|麦|芋|そば"],
+お菓子:["マカロンの生地に使う粉は？|アーモンド粉|そば粉|きな粉|米粉","ティラミスが生まれた国は？|イタリア|フランス|オーストリア|ベルギー"],
+天気:["台風の風は北半球でどう回る？|反時計回り|時計回り|回らない|日ごとに変わる","入道雲の正式な分類名は？|積乱雲|乱層雲|巻雲|高積雲"],
+行事:["端午の節句は何月何日？|5月5日|3月3日|7月7日|11月15日","冬至の風呂に入れるものは？|ゆず|しょうぶ|よもぎ|みかんの花"],
+遊び:["囲碁で先に打つのは何色の石？|黒|白|赤|じゃんけんで決まる色","ジョーカーを除くトランプの枚数は？|52枚|48枚|50枚|54枚"],
+パソコン:["1バイトは何ビット？|8|4|16|32","Webページの構造を書く言語は？|HTML|SQL|CSV|PDF"],
+お金:["日本銀行券を発行するのは？|日本銀行|財務省|造幣局|国立印刷局","イギリスの通貨は？|ポンド|ユーロ|フラン|ドル"],
+色:["光の三原色は赤・緑と何？|青|黄|紫|白","赤と白の絵の具を混ぜると？|桃色|橙色|紫色|茶色"],
+単位:["周波数の単位は？|ヘルツ|ジュール|ニュートン|パスカル","1ヘクタールは何平方メートル？|10000|1000|100|100000"]};
+const G=Object.keys(DB),$=id=>document.getElementById(id),SYM={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟\uFE0E'},NAME=['白','黒'],PN={k:'キング',q:'クイーン',r:'ルーク',b:'ビショップ',n:'ナイト',p:'ポーン'};
+let B,turn,sel,moves,ep,over,used,Q,timers=[],audio;
+const rnd=a=>a[Math.random()*a.length|0],shuf=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(v=>v[1]);
+function beep(...f){try{audio=audio||new AudioContext();f.forEach((h,i)=>{const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=h;g.gain.value=.08;o.connect(g).connect(audio.destination);o.start(audio.currentTime+i*.12);o.stop(audio.currentTime+i*.12+.11)})}catch(e){}}
+function attacked(b,t,by){const tr=t>>3,tc=t&7;return b.some((p,i)=>{if(!p||p.c!==by)return false;const dr=tr-(i>>3),dc=tc-(i&7),ar=Math.abs(dr),ac=Math.abs(dc);
+if(p.t==='p')return dr===(by?1:-1)&&ac===1;if(p.t==='n')return ar*ac===2;if(p.t==='k')return Math.max(ar,ac)===1;
+const line=!dr||!dc,diag=ar===ac;if(!(p.t!=='b'&&line||p.t!=='r'&&diag)||i===t)return false;
+const s=Math.sign(dr)*8+Math.sign(dc);for(let j=i+s;j!==t;j+=s)if(b[j])return false;return true})}
+function apply(b,m){const p=b[m.f];if(m.cap!=null)b[m.cap]=null;b[m.to]=p;b[m.f]=null;if(m.rook){b[m.rook[1]]=b[m.rook[0]];b[m.rook[0]]=null;b[m.rook[1]].moved=1}}
+function legal(i){const p=B[i],r=i>>3,c=i&7,out=[];
+const add=(y,x,e)=>{if(y<0||y>7||x<0||x>7)return false;const to=y*8+x,q=B[to];if(q&&q.c===p.c)return false;out.push({f:i,to,cap:q?to:null,...e});return !q};
+if(p.t==='p'){const d=p.c?1:-1,y=r+d;if(y>=0&&y<8){if(!B[y*8+c]){add(y,c);if(r===(p.c?1:6)&&!B[(r+2*d)*8+c])add(r+2*d,c,{dbl:y*8+c})}
+for(const x of[c-1,c+1])if(x>=0&&x<8){if(B[y*8+x])add(y,x);else if(ep===y*8+x&&B[r*8+x]&&B[r*8+x].c!==p.c)add(y,x,{cap:r*8+x})}}}
+else if(p.t==='n'||p.t==='k'){for(const[a,b]of p.t==='n'?[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]]:[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]])add(r+a,c+b);
+if(p.t==='k'&&!p.moved&&!attacked(B,i,1-p.c))for(const[rc,s]of[[7,1],[0,-1]]){const R=B[r*8+rc];if(!R||R.t!=='r'||R.c!==p.c||R.moved)continue;let ok=true;for(let x=c+s;x!==rc;x+=s)if(B[r*8+x])ok=false;if(ok&&!attacked(B,i+s,1-p.c))add(r,c+2*s,{rook:[r*8+rc,i+s]})}}
+else for(const[a,b]of[[1,0],[0,1],[-1,0],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]){if(p.t==='r'&&a&&b||p.t==='b'&&!(a&&b))continue;for(let k=1;add(r+a*k,c+b*k);k++);}
+return out.filter(m=>{const b=B.slice(),save=m.rook&&b[m.rook[0]].moved;apply(b,m);if(m.rook)b[m.rook[1]].moved=save;const k=b.findIndex(x=>x&&x.t==='k'&&x.c===p.c);return !attacked(b,k,1-p.c)})}
+function draw(){$('board').innerHTML='';B.forEach((p,i)=>{const e=document.createElement('button'),m=moves.some(m=>m.to===i);e.className=[((i>>3)+i)%2?'d':'',p&&!p.c?'w':'',i===sel?'sel':'',m?'mv':''].join(' ');e.textContent=p?SYM[p.t]:'';e.setAttribute('aria-label',(p?NAME[p.c]+PN[p.t]:'空き')+' '+'abcdefgh'[i&7]+(8-(i>>3)));e.onclick=()=>click(i);$('board').append(e)})}
+function click(i){if(over||(npc()&&turn===1))return;const m=moves.find(m=>m.to===i),p=B[i];
+if(m){sel=null;moves=[];m.cap!=null?ask(m):move(m);return}
+sel=p?i:null;moves=p&&p.c===turn?legal(i):[];
+$('info').textContent=p?`${NAME[p.c]}の${PN[p.t]}　ジャンル：${p.g}`:'';draw()}
+function move(m){const p=B[m.f];apply(B,m);p.moved=1;if(p.t==='p'&&(m.to<8||m.to>55))p.t='q';next(m.dbl)}
+function next(dbl){ep=dbl??null;turn=1-turn;sel=null;moves=[];
+const k=[0,1].map(c=>B.findIndex(x=>x&&x.t==='k'&&x.c===c)),lost=k.indexOf(-1);let s;
+if(lost>=0){over=1;s=NAME[1-lost]+'の勝ち（キングを獲得）'}
+else{const chk=attacked(B,k[turn],1-turn),none=!B.some((p,i)=>p&&p.c===turn&&legal(i).length);
+if(none){over=1;s=chk?`チェックメイト。${NAME[1-turn]}の勝ち`:'ステイルメイト（引き分け）'}else s=NAME[turn]+'の番'+(chk?'（チェック）':'')}
+$('status').textContent=s;draw();if(over){$('result').textContent=s;$('end').showModal()}else if(npc()&&turn===1)npcT=setTimeout(npcMove,800)}
+function ask(m){Q={m,g:B[m.cap].g,lock:[false,false]};$('head').textContent=`ジャンル：${Q.g}（攻撃 ${NAME[turn]}／防御 ${NAME[1-turn]}）`;$('close').hidden=true;$('quiz').showModal();question()}
+function stop(){timers.forEach(clearInterval);timers=[]}
+function question(){stop();const src=($('level').value==='hard'?HARD:DB)[Q.g];let pool=src.filter(x=>!used.has(x)),note='';if(!pool.length){src.forEach(x=>used.delete(x));pool=src;note='（このジャンルは一巡しました）'}
+const raw=rnd(pool);used.add(raw);const[t,...a]=raw.split('|');Object.assign(Q,{t,ans:a[0],opts:shuf(a),n:0,left:60,who:null,lock:[false,false],done:false,paused:false});const[f,d]=[[1,5000],[.9,2000],[.6,1000]][npc()-1]||[0,0];Q.ms=0;Q.npcAt=t.length*130*f+d+Math.random()*2000;
+$('q').textContent='';$('msg').textContent='早押し受付中'+note;$('opts').innerHTML='';beep(660,880);buttons();run()}
+function run(){runBase();if(npc())timers.push(setInterval(npcTick,100))}
+function runBase(){stop();timers=[setInterval(()=>{if(Q.n<Q.t.length){$('q').textContent=Q.t.slice(0,++Q.n)}else{$('msg').textContent=`残り ${--Q.left*1} 秒`;if(Q.left<=0)finish(null,'時間切れ')}},Q.n<Q.t.length?130:1000)];
+if(Q.n<Q.t.length){const c=setInterval(()=>{if(Q.n>=Q.t.length){clearInterval(c);run()}},100);timers.push(c)}}
+function buttons(){for(const i of[0,1])$('b'+i).disabled=Q.done||Q.paused||Q.lock[i]||Q.who!==null||(i===1&&npc()>0);$('g0').disabled=Q.done||Q.paused||Q.who!==null}
+function choose(text){stop();Q.paused=true;buttons();$('choose').hidden=false;$('msg').textContent=text+'。どうしますか？'}
+function resume(){Q.paused=false;Q.lock=[false,false];$('choose').hidden=true}
+$('same').onclick=()=>{resume();Q.left=60;Q.ms=0;$('msg').textContent='同じ問題で再開';buttons();run()};
+$('other').onclick=()=>{resume();question()};
+$('pass').onclick=()=>{resume();finish(null,'勝者なし')};
+function buzz(i,bot){if(i===1&&npc()&&!bot)return;if(!$('quiz').open||Q.done||Q.paused||Q.lock[i]||Q.who!==null)return;Q.who=i;stop();beep(1200);buttons();$('msg').textContent=`${NAME[i]}の回答（番号キー1〜4かタップ）`;
+Q.opts.forEach((o,n)=>{const e=document.createElement('button');e.textContent=`${n+1}. ${o}`;e.onclick=()=>answer(o);$('opts').append(e)})}
+function answer(o,bot){const i=Q.who;if(i===null||Q.done||(i===1&&npc()&&!bot))return;$('opts').innerHTML='';
+if(o===Q.ans){beep(880,1175,1568);finish(i,`${NAME[i]}が正解`)}else{beep(220,165);Q.lock[i]=true;Q.who=null;out(`${NAME[i]}は不正解（お手付き）`)}}
+function giveUp(){if(Q.done||Q.paused||Q.who!==null)return;choose('諦めるを選びました')}
+function out(text){if(Q.lock[0]&&Q.lock[1])return choose('両者不正解');
+$('msg').textContent=text;buttons();run()}
+function finish(w,text){stop();Q.done=true;Q.who=null;buttons();$('opts').innerHTML='';$('q').textContent=Q.t;
+const m=Q.m,a=B[m.f],d=B[m.cap];let r='駒は取られず、次の番へ進みます。';
+if(w===turn){r=`${PN[d.t]}を獲得！`}else if(w!==null){d.g=a.g;r=`返り討ち！ ${PN[a.t]}を獲得！`}
+$('msg').textContent=`${text}。正解は「${Q.ans}」。${r}`;$('close').hidden=false;Q.w=w;if(w!==null&&(w===turn?d:a).t==='k')$('close').onclick()}
+$('close').onclick=()=>{$('quiz').close();const{m,w}=Q;if(w===turn)move(m);else{if(w!==null)B[m.f]=null;next()}};
+for(const id of['quiz','end','setup']){$(id).oncancel=e=>e.preventDefault();$(id).addEventListener('keydown',e=>{if(e.key==='Escape')e.preventDefault()})}
+$('again').onclick=()=>{$('end').close();$('setup').showModal()};
+for(const i of[0,1])$('b'+i).onclick=()=>buzz(i);$('g0').onclick=giveUp;
+addEventListener('keydown',e=>{if(!$('quiz').open||e.repeat)return;if(e.code==='KeyA')buzz(0);if(e.code==='KeyL')buzz(1);if(Q.who!==null&&'1234'.includes(e.key))answer(Q.opts[e.key-1])});
+let npcT;
+const npc=()=>+$('npc').value,VAL={p:1,n:3,b:3,r:5,q:9,k:100};
+function npcMove(){const lv=npc(),all=B.flatMap((p,i)=>p&&p.c===1?legal(i):[]);
+const score=m=>{if(lv===1)return Math.random();let s=m.cap!=null?VAL[B[m.cap].t]:0;if(lv===2)return s+Math.random()*2;
+const own=VAL[B[m.f].t];if(m.cap!=null)s=s*.85-own*.15;if(!m.rook){const b=B.slice();apply(b,m);if(attacked(b,m.to,0))s-=own*.6}return s+Math.random()*.5};
+const m=all.map(m=>[score(m),m]).sort((a,b)=>b[0]-a[0])[0][1];m.cap!=null?ask(m):move(m)}
+function npcTick(){Q.ms+=100;if(Q.ms<Q.npcAt||Q.done||Q.paused||Q.lock[1]||Q.who!==null)return;buzz(1,true);
+for(const e of $('opts').children)e.disabled=true;
+const right=Math.random()<[.4,.65,.85][npc()-1];timers.push(setTimeout(()=>answer(right?Q.ans:rnd(Q.opts.filter(o=>o!==Q.ans)),true),1500))}
+function reset(){clearTimeout(npcT);const back='rnbqkbnr',kings=[$('kw').value,$('kb').value],rest=shuf(G.filter(g=>!kings.includes(g)));B=Array(64).fill(null);for(let i=0;i<8;i++)[[i,back[i],1],[8+i,'p',1],[48+i,'p',0],[56+i,back[i],0]].forEach(([s,t,c])=>B[s]={t,c,g:t==='k'?kings[c]:rest.pop()});
+turn=1;over=0;used=new Set;moves=[];next()}
+for(const id of['kw','kb'])G.forEach(g=>$(id).add(new Option(g)));
+$('kb').selectedIndex=1;
+$('start').onclick=()=>{if(npc())$('kb').value=rnd(G.filter(g=>g!==$('kw').value));if($('kw').value===$('kb').value){$('warn').textContent='白と黒で別のジャンルを選んでください。';return}$('warn').textContent='';$('setup').close();reset()};
+$('new').onclick=()=>{clearTimeout(npcT);$('setup').showModal()};
+reset();$('setup').showModal();
+</script></body></html>
